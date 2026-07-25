@@ -38,6 +38,25 @@ class UserViewSet(viewsets.ModelViewSet):
         serializer = TransactionSerializer(transactions, many=True)
         return Response(serializer.data)
 
+    @action(detail=False, methods=['post'])
+    def deposit(self, request):
+        amount = Decimal(str(request.data.get('amount', 0)))
+        if amount <= 0:
+            return Response({"detail": "Invalid deposit amount"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        with transaction.atomic():
+            wallet = Wallet.objects.select_for_update().get(user=request.user)
+            wallet.balance_usd += amount
+            wallet.save()
+            
+            Transaction.objects.create(
+                wallet=wallet,
+                amount_usd=amount,
+                transaction_type='deposit',
+                reference='User Deposit'
+            )
+        return Response({"detail": f"Successfully deposited ${amount}", "balance_usd": wallet.balance_usd})
+
 class LotteryDrawViewSet(viewsets.ModelViewSet):
     queryset = LotteryDraw.objects.all().order_by('-created_at')
     serializer_class = LotteryDrawSerializer

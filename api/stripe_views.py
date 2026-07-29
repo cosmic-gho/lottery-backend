@@ -1,4 +1,7 @@
-import stripe
+try:
+    import stripe
+except ImportError:  # pragma: no cover - depends on local environment
+    stripe = None
 from django.conf import settings
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -8,11 +11,14 @@ from rest_framework.response import Response
 from .models import Wallet, Transaction
 from decimal import Decimal
 
-stripe.api_key = getattr(settings, 'STRIPE_SECRET_KEY', 'sk_test_placeholder')
+if stripe is not None:
+    stripe.api_key = getattr(settings, 'STRIPE_SECRET_KEY', 'sk_test_placeholder')
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def create_checkout_session(request):
+    if stripe is None:
+        return Response({'error': 'Stripe SDK is not installed on this server.'}, status=503)
     try:
         amount_usd = request.data.get('amount')
         if not amount_usd:
@@ -44,6 +50,8 @@ def create_checkout_session(request):
 
 @csrf_exempt
 def stripe_webhook(request):
+    if stripe is None:
+        return HttpResponse(status=503)
     payload = request.body
     sig_header = request.META.get('HTTP_STRIPE_SIGNATURE')
     endpoint_secret = getattr(settings, 'STRIPE_WEBHOOK_SECRET', 'whsec_placeholder')

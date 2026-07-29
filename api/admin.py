@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import User, LotteryDraw, LotteryTicket, GameScore, Wallet, Transaction
+from .tasks import resolve_lottery_draw
 
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
@@ -22,6 +23,12 @@ class LotteryDrawAdmin(admin.ModelAdmin):
     list_display = ('id', 'is_active', 'drawn_at', 'draw_type')
     list_filter = ('is_active', 'draw_type')
     readonly_fields = ('server_seed',) # Ensure seed can't be tampered with by admin
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # Resolves the active draw immediately once winning numbers are provided in Django admin.
+        if obj.is_active and obj.winning_numbers:
+            resolve_lottery_draw(obj.id)
 
 @admin.register(LotteryTicket)
 class LotteryTicketAdmin(admin.ModelAdmin):

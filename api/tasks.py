@@ -1,11 +1,14 @@
 from celery import shared_task
-from django.db import transaction
 from decimal import Decimal
-from .models import LotteryDraw, LotteryTicket, Wallet, Transaction
 import random
 
-@shared_task
-def resolve_lottery_draw_task(draw_id):
+from django.db import transaction
+from django.utils import timezone
+
+from .models import LotteryDraw, Transaction
+
+
+def resolve_lottery_draw(draw_id):
     try:
         draw = LotteryDraw.objects.get(id=draw_id, is_active=True)
     except LotteryDraw.DoesNotExist:
@@ -63,7 +66,14 @@ def resolve_lottery_draw_task(draw_id):
             ticket.save()
 
         # Deactivate draw
+        if not draw.drawn_at:
+            draw.drawn_at = timezone.now()
         draw.is_active = False
-        draw.save()
+        draw.save(update_fields=['drawn_at', 'is_active'])
 
     return f"Draw {draw_id} resolved. {winners_count} winners. Total payout USD {total_payout}"
+
+
+@shared_task
+def resolve_lottery_draw_task(draw_id):
+    return resolve_lottery_draw(draw_id)

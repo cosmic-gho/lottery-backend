@@ -16,7 +16,7 @@ def run_seed():
     for i in range(2):
         draw_time = now - timedelta(days=i+1)
         if not LotteryDraw.objects.filter(drawn_at__date=draw_time.date(), is_active=False).exists():
-            winning_numbers = sorted(random.sample(range(1, 51), 4))
+            winning_numbers = sorted(random.sample(range(1, 50), 6))
             draw = LotteryDraw.objects.create(
                 drawn_at=draw_time,
                 is_active=False,

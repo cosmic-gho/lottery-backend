@@ -35,3 +35,7 @@ gunicorn==22.0.0
 whitenoise==6.7.0
 dj-database-url==2.2.0
 psycopg2-binary==2.9.9
+# Watch-only HD-wallet address derivation for self-custody USDT-TRC20 deposits.
+# Required only when TRON_ACCOUNT_XPUB is set; the app boots without it (the
+# crypto-deposit feature is simply disabled). Run `pip install bip_utils`.
+bip_utils==2.12.1

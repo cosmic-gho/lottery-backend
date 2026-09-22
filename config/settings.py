@@ -14,6 +14,7 @@ from pathlib import Path
 import os
 import dj_database_url
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 load_dotenv()
 
@@ -24,19 +25,25 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-8)=8fpm5k#kh2q5pokxl1zk4h!8%^*gf55z%b#@5kt!cwlo5s+')
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Secure by default: DEBUG is off unless DEBUG=True is set explicitly in the env.
+DEBUG = os.environ.get('DEBUG', 'False').lower() == 'true'
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '*').split(',')
-if not ALLOWED_HOSTS[0] or ALLOWED_HOSTS == ['']:
-    ALLOWED_HOSTS = ['*']
+# SECURITY WARNING: keep the secret key used in production secret!
+_INSECURE_SECRET_KEY = 'django-insecure-8)=8fpm5k#kh2q5pokxl1zk4h!8%^*gf55z%b#@5kt!cwlo5s+'
+SECRET_KEY = os.environ.get('SECRET_KEY', _INSECURE_SECRET_KEY)
+# Fail loudly rather than shipping the well-known insecure key to production.
+if not DEBUG and SECRET_KEY == _INSECURE_SECRET_KEY:
+    raise ImproperlyConfigured(
+        'SECRET_KEY environment variable must be set to a unique secret when DEBUG=False.'
+    )
 
-CSRF_TRUSTED_ORIGINS = os.environ.get('CSRF_TRUSTED_ORIGINS', 'https://*.fly.dev').split(',')
-if not CSRF_TRUSTED_ORIGINS[0] or CSRF_TRUSTED_ORIGINS == ['']:
-    CSRF_TRUSTED_ORIGINS = []
+# SECURITY: never default to ALLOWED_HOSTS=['*']. Default to localhost for dev
+# and require an explicit allowlist (comma-separated env var) in production.
+_default_hosts = 'localhost,127.0.0.1'
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', _default_hosts).split(',') if h.strip()]
+
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', 'https://*.fly.dev').split(',') if o.strip()]
 
 
 # Application definition
@@ -90,10 +97,10 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    # 'default': {
+    #     'ENGINE': 'django.db.backends.sqlite3',
+    #     'NAME': BASE_DIR / 'db.sqlite3',
+    # }
 }
 if os.environ.get('DATABASE_URL'):
     database_url = os.environ.get('DATABASE_URL')
@@ -119,6 +126,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 10},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -151,7 +159,12 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 AUTH_USER_MODEL = 'api.User'
 
 # CORS
-CORS_ALLOW_ALL_ORIGINS = os.environ.get('CORS_ALLOW_ALL_ORIGINS', 'True').lower() == 'true'
+# SECURITY: do not allow all origins by default. Provide an explicit,
+# comma-separated allowlist via CORS_ALLOWED_ORIGINS in production. Allow-all is
+# only permitted if CORS_ALLOW_ALL_ORIGINS=True is set intentionally (dev).
+CORS_ALLOW_ALL_ORIGINS = os.environ.get('CORS_ALLOW_ALL_ORIGINS', 'False').lower() == 'true'
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+CORS_ALLOW_CREDENTIALS = True
 
 # Django REST Framework
 REST_FRAMEWORK = {
@@ -168,23 +181,39 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '10/minute',
         'user': '60/minute',
-        'purchases': '5/minute', # Custom throttle for ticket buying
+        'purchases': '5/minute',  # Custom throttle for ticket buying
+        'games': '120/minute',    # Money-moving game actions (bet/reveal/cashout)
     }
 }
 
 # Simple JWT Settings
 from datetime import timedelta
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=1),
+    # Short-lived access token limits the blast radius of a stolen/leaked token;
+    # the frontend refreshes it transparently via the refresh token.
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ROTATE_REFRESH_TOKENS': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
 # Celery Configuration
-CELERY_BROKER_URL = 'redis://localhost:6379/0'
-CELERY_RESULT_BACKEND = 'redis://localhost:6379/0'
+_redis_url = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', _redis_url)
+CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', _redis_url)
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
+
+# Poll the chain for confirmed crypto deposits on a fixed cadence. Runs via
+# `celery -A config beat` alongside a worker. Interval is configurable so ops
+# can trade latency against TronGrid rate limits.
+_crypto_scan_seconds = float(os.environ.get('CRYPTO_SCAN_INTERVAL_SECONDS', '60'))
+CELERY_BEAT_SCHEDULE = {
+    'scan-crypto-deposits': {
+        'task': 'api.tasks.scan_crypto_deposits',
+        'schedule': _crypto_scan_seconds,
+    },
+}
 
 # Caching (Local memory for dev, swap to Redis for prod)
 CACHES = {
@@ -196,4 +225,51 @@ CACHES = {
 # Stripe Configuration
 STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY', 'sk_test_placeholder')
 STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', 'whsec_placeholder')
+
+# Coinbase Commerce Configuration
+COINBASE_COMMERCE_API_KEY = os.environ.get('COINBASE_COMMERCE_API_KEY', '')
+COINBASE_COMMERCE_WEBHOOK_SECRET = os.environ.get('COINBASE_COMMERCE_WEBHOOK_SECRET', '')
+
+# Self-custody crypto deposits (USDT on Tron / TRC-20) --------------------------
+# TRON_ACCOUNT_XPUB is the BIP44 ACCOUNT-level extended PUBLIC key (m/44'/195'/0').
+# It is watch-only: the server derives a unique deposit address per user from it
+# but NEVER holds a private key. Leave unset to disable the feature entirely.
+TRON_ACCOUNT_XPUB = os.environ.get('TRON_ACCOUNT_XPUB', '')
+# Mainnet USDT-TRC20 contract by default; override for a testnet contract.
+USDT_TRC20_CONTRACT = os.environ.get('USDT_TRC20_CONTRACT', 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t')
+USDT_DECIMALS = int(os.environ.get('USDT_DECIMALS', '6'))
+TRONGRID_BASE_URL = os.environ.get('TRONGRID_BASE_URL', 'https://api.trongrid.io')
+TRONGRID_API_KEY = os.environ.get('TRONGRID_API_KEY', '')
+# `only_confirmed=true` already guarantees Tron finality, so 0 is safe; raise
+# for an extra margin. Minimum credited deposit (USD) rejects dust below it.
+TRON_MIN_CONFIRMATIONS = int(os.environ.get('TRON_MIN_CONFIRMATIONS', '0'))
+CRYPTO_MIN_DEPOSIT_USD = os.environ.get('CRYPTO_MIN_DEPOSIT_USD', '1.00')
+
+# Frontend URL for redirects
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
+
+# Email (used by the password-reset flow). Console backend in dev prints the
+# reset link to the server log; configure a real SMTP backend in production.
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@shamaa.example')
+
+# --------------------------------------------------------------------------- #
+# Security headers / cookie hardening (enforced when DEBUG is off, i.e. prod)
+# --------------------------------------------------------------------------- #
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = 'DENY'
+
+if not DEBUG:
+    # Behind fly.dev / most PaaS load balancers, TLS terminates at the proxy,
+    # which forwards X-Forwarded-Proto. Trust it so redirects/HSTS work.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    # HSTS: force HTTPS for a year, including subdomains, and allow preloading.
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 

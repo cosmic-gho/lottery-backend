@@ -25,7 +25,8 @@ def create_checkout_session(request):
             return Response({'error': 'Amount is required'}, status=400)
             
         amount_cents = int(Decimal(str(amount_usd)) * 100)
-        
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+
         session = stripe.checkout.Session.create(
             payment_method_types=['card'],
             line_items=[{
@@ -40,8 +41,8 @@ def create_checkout_session(request):
             }],
             mode='payment',
             # Redirect back to frontend profile
-            success_url='http://localhost:3000/profile?success=true',
-            cancel_url='http://localhost:3000/profile?canceled=true',
+            success_url=f'{frontend_url}/profile?success=true',
+            cancel_url=f'{frontend_url}/profile?canceled=true',
             client_reference_id=str(request.user.id),
         )
         return Response({'url': session.url})

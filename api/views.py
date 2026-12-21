@@ -257,7 +257,14 @@ class GameScoreViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return GameScore.objects.all().order_by('-score')
+        qs = GameScore.objects.all().order_by('-score')
+        mine = self.request.query_params.get('mine')
+        if mine in ('1', 'true', 'True'):
+            qs = qs.filter(user=self.request.user)
+        game_type = self.request.query_params.get('game_type')
+        if game_type:
+            qs = qs.filter(game_type=game_type)
+        return qs
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)

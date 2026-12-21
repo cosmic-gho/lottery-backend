@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from .models import LotteryDraw, Transaction, Wallet
+from .models import LotteryDraw, Transaction, Wallet, VENDOR_PRIZE_MULTIPLIERS
 from . import game_engine as ge
 
 
@@ -48,40 +48,61 @@ def resolve_lottery_draw(draw_id):
             return f"Draw {draw_id} has no winning numbers set."
 
         winning_set = set(draw.winning_numbers)
-        tickets = draw.tickets.select_related('user').all()
+        tickets = draw.tickets.select_related('user', 'sold_by').all()
         winners_count = 0
-        total_payout = Decimal('0.00')
+        total_payout_usd = Decimal('0.00')
+        total_payout_ngn = Decimal('0.00')
 
         for ticket in tickets:
             matched_count = len(winning_set.intersection(set(ticket.picked_numbers)))
             ticket.matched_count = matched_count
-            payout = LOTTERY_PRIZES.get(matched_count, Decimal('0.00'))
 
-            if payout > 0:
-                ticket.is_winner = True
-                # Lock the winner's wallet so the credit can't race with a
-                # concurrent bet/withdrawal on the same account.
-                wallet = Wallet.objects.select_for_update().get(user=ticket.user)
-                wallet.balance_usd += payout
-                wallet.save(update_fields=['balance_usd', 'updated_at'])
+            if ticket.is_vendor_ticket:
+                multiplier = VENDOR_PRIZE_MULTIPLIERS.get(matched_count, Decimal('0'))
+                payout_ngn = (ticket.stake_amount * multiplier).quantize(Decimal('0.01'))
+                if payout_ngn > 0:
+                    ticket.is_winner = True
+                    ticket.win_amount = payout_ngn
+                    ticket.payout_status = 'unclaimed'
+                    winners_count += 1
+                    total_payout_ngn += payout_ngn
+                else:
+                    ticket.is_winner = False
+                    ticket.win_amount = Decimal('0.00')
+                    ticket.payout_status = 'none'
+                ticket.save(update_fields=['matched_count', 'is_winner', 'win_amount', 'payout_status'])
+            else:
+                payout = LOTTERY_PRIZES.get(matched_count, Decimal('0.00'))
+                if payout > 0:
+                    ticket.is_winner = True
+                    ticket.win_amount = payout
+                    ticket.payout_status = 'paid'
+                    # Lock the winner's wallet so the credit can't race with a
+                    # concurrent bet/withdrawal on the same account.
+                    wallet = Wallet.objects.select_for_update().get(user=ticket.user)
+                    wallet.balance_usd += payout
+                    wallet.save(update_fields=['balance_usd', 'updated_at'])
 
-                Transaction.objects.create(
-                    wallet=wallet,
-                    amount_usd=payout,
-                    transaction_type='win_payout',
-                    reference=f"Payout for Draw {draw.id}, Ticket {ticket.id}"
-                )
-                winners_count += 1
-                total_payout += payout
+                    Transaction.objects.create(
+                        wallet=wallet,
+                        amount_usd=payout,
+                        transaction_type='win_payout',
+                        reference=f"Payout for Draw {draw.id}, Ticket {ticket.id}"
+                    )
+                    winners_count += 1
+                    total_payout_usd += payout
 
-            ticket.save(update_fields=['matched_count', 'is_winner'])
+                ticket.save(update_fields=['matched_count', 'is_winner', 'win_amount', 'payout_status'])
 
         if not draw.drawn_at:
             draw.drawn_at = timezone.now()
         draw.is_active = False
         draw.save(update_fields=['drawn_at', 'is_active'])
 
-    return f"Draw {draw_id} resolved. {winners_count} winners. Total payout USD {total_payout}"
+    return (
+        f"Draw {draw_id} resolved. {winners_count} winners. "
+        f"Online payout USD {total_payout_usd} | Vendor tickets won NGN {total_payout_ngn}"
+    )
 
 
 @shared_task

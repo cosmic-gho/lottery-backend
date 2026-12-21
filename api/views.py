@@ -12,7 +12,7 @@ from django.conf import settings
 from decimal import Decimal, InvalidOperation
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.throttling import ScopedRateThrottle
-from .models import LotteryDraw, LotteryTicket, GameScore, Wallet, Transaction, CryptoDeposit
+from .models import LotteryDraw, LotteryTicket, GameScore, Wallet, Transaction, CryptoDeposit, VendorProfile, VendorPayoutRequest
 from .serializers import (
     UserSerializer, LotteryDrawSerializer, LotteryTicketSerializer, 
     GameScoreSerializer, TransactionSerializer, CryptoDepositSerializer,
@@ -56,7 +56,7 @@ class UserViewSet(viewsets.ModelViewSet):
             serializer.save()
             return Response(serializer.data)
 
-        user = User.objects.select_related('wallet').get(id=request.user.id)
+        user = User.objects.select_related('wallet', 'vendor_profile').get(id=request.user.id)
         serializer = self.get_serializer(user)
         return Response(serializer.data)
 
@@ -71,11 +71,17 @@ class UserViewSet(viewsets.ModelViewSet):
         """Admin-only role change. Replaces the client-side promoteToAdmin PATCH."""
         target = self.get_object()
         new_role = request.data.get('role', 'admin')
-        if new_role not in ('admin', 'user'):
-            return Response({'detail': "role must be 'admin' or 'user'."}, status=status.HTTP_400_BAD_REQUEST)
+        if new_role not in ('admin', 'vendor', 'user'):
+            return Response({'detail': "role must be 'admin', 'vendor', or 'user'."}, status=status.HTTP_400_BAD_REQUEST)
         target.role = new_role
         target.is_staff = (new_role == 'admin')
         target.save(update_fields=['role', 'is_staff'])
+        if new_role == 'vendor':
+            shop_name = (request.data.get('shop_name') or '').strip() or f"{target.first_name or target.username}'s Shop"
+            VendorProfile.objects.get_or_create(
+                user=target,
+                defaults={'shop_name': shop_name, 'phone': target.phone, 'is_active': True},
+            )
         return Response(UserSerializer(target).data)
 
     @action(detail=False, methods=['post'])
@@ -271,10 +277,16 @@ class AdminStatsViewSet(viewsets.ViewSet):
         total_users = User.objects.count()
         total_tickets = LotteryTicket.objects.count()
         total_draws = LotteryDraw.objects.count()
+        total_vendors = VendorProfile.objects.filter(is_active=True).count()
+        pending_payouts = VendorPayoutRequest.objects.filter(status='pending').count()
+        active_draw = LotteryDraw.objects.filter(is_active=True).order_by('-created_at').first()
         return Response({
             'total_users': total_users,
             'total_tickets': total_tickets,
-            'total_draws': total_draws
+            'total_draws': total_draws,
+            'total_vendors': total_vendors,
+            'pending_payouts': pending_payouts,
+            'active_draw': LotteryDrawSerializer(active_draw).data if active_draw else None,
         })
 
 

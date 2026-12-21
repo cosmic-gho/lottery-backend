@@ -7,7 +7,7 @@ from .views import (
     CryptoDepositViewSet, CustomTokenObtainPairView, coinbase_webhook
 )
 from .stripe_views import create_checkout_session, stripe_webhook
-from . import game_views
+from . import game_views, vendor_views
 
 router = DefaultRouter()
 router.register(r'users', UserViewSet, basename='user')
@@ -33,6 +33,20 @@ urlpatterns = [
     path('games/mines/cashout/', game_views.mines_cashout, name='mines_cashout'),
     path('games/aviator/bet/', game_views.aviator_bet, name='aviator_bet'),
     path('games/aviator/cashout/', game_views.aviator_cashout, name='aviator_cashout'),
+
+    # Local Vendor POS & Walk-In Ticket endpoints (NGN, 6/49, ₦50 flat commission)
+    path('vendor/dashboard/', vendor_views.vendor_dashboard, name='vendor_dashboard'),
+    path('vendor/sell-ticket/', vendor_views.vendor_sell_ticket, name='vendor_sell_ticket'),
+    path('vendor/tickets/', vendor_views.vendor_tickets_list, name='vendor_tickets_list'),
+    path('vendor/payout-requests/', vendor_views.vendor_payout_requests, name='vendor_payout_requests'),
+    path('tickets/verify/<str:ticket_code>/', vendor_views.verify_ticket_by_code, name='verify_ticket_by_code'),
+
+    # Admin Vendor & Payout management endpoints
+    path('admin/vendors/', vendor_views.admin_vendors_list_or_create, name='admin_vendors'),
+    path('admin/vendors/<int:vendor_id>/fund-float/', vendor_views.admin_fund_vendor_float, name='admin_fund_vendor_float'),
+    path('admin/vendors/<int:vendor_id>/toggle-active/', vendor_views.admin_toggle_vendor_active, name='admin_toggle_vendor_active'),
+    path('admin/payout-requests/', vendor_views.admin_payout_requests_list, name='admin_payout_requests'),
+    path('admin/payout-requests/<int:request_id>/process/', vendor_views.admin_process_payout_request, name='admin_process_payout_request'),
 
     path('', include(router.urls)),
 ]
